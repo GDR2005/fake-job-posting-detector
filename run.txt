@@ -1,0 +1,96 @@
+# RUN COMMANDS - Fake Job Posting Detector
+# ==========================================
+
+# 1. SETUP
+# --------
+git clone https://github.com/GDR2005/fake-job-posting-detector.git
+cd fake-job-posting-detector
+pip install -r requirements.txt
+
+
+# 2. TRAIN MODEL
+# --------------
+# Default (LinearSVC, chi2 k=20000, bigrams)
+python train.py --data cleaned_jobs.csv --out results --model LinearSVC --select-k 20000 --ngram-max 2
+
+# Or via unified CLI
+python -m fake_job_detector train --data cleaned_jobs.csv --model LinearSVC
+
+# Alternative: LogisticRegression
+python train.py --data cleaned_jobs.csv --model LogisticRegression --select-k 20000
+
+# With unigrams only (faster, less memory)
+python train.py --data cleaned_jobs.csv --ngram-max 1 --select-k 10000
+
+# Disable feature selection
+python train.py --data cleaned_jobs.csv --select-k 0
+
+
+# 3. PREDICT ON NEW DATA (BATCH)
+# ------------------------------
+# Input CSV must have: title, company_profile, description, requirements, benefits
+# (or a single 'text' column)
+
+python predict.py --model results/LinearSVC_pipeline.joblib --input new_jobs.csv --threshold -0.418
+
+# Custom output file
+python predict.py --model results/LinearSVC_pipeline.joblib --input new_jobs.csv --threshold -0.418 --output predictions.csv
+
+
+# 4. INTERACTIVE SINGLE PREDICTION
+# --------------------------------
+python quick_predict.py
+
+# Then enter:
+# title: Software Engineer
+# company_profile: We are a tech startup...
+# description: Looking for a developer...
+# requirements: Python, 3+ years exp...
+# benefits: Health, 401k, remote...
+# (or paste full text at the end prompt)
+
+
+# 5. USE IN YOUR OWN PYTHON CODE
+# ------------------------------
+python -c "
+from data import load_data, clean_text
+from model import make_model_pipeline, get_decision_scores
+import joblib
+
+# Load trained model
+pipe = joblib.load('results/LinearSVC_pipeline.joblib')
+
+# Predict on new text
+text = 'Work from home! Earn \$5000/week! No experience needed! Click link to apply.'
+score = get_decision_scores(pipe, [text])[0]
+is_fraud = score > -0.418
+print(f'Score: {score:.4f} | Fraud: {is_fraud}')
+"
+
+
+# 6. KEY FILES TO EDIT
+# --------------------
+# config.py       - All hyperparameters, regex, column names
+# data.py         - Text cleaning logic
+# features.py     - TF-IDF params, feature selection method
+# model.py        - Add new classifiers
+# evaluate.py     - Metrics, plotting, threshold strategies
+
+
+# 7. OUTPUTS (in results/ after training)
+# ---------------------------------------
+# LinearSVC_pipeline.joblib    - Trained model
+# metrics.json                 - All metrics + top terms
+# top_terms_LinearSVC.png      - Discriminative terms bar chart
+# confusion_LinearSVC.png      - Confusion matrices
+# pr_curve_test.png            - Precision-Recall curve
+# cv_performance.png           - CV metrics with error bars
+
+
+# 8. EXPECTED RESULTS (on provided dataset)
+# -----------------------------------------
+# F1 (fraud, tuned):    0.885
+# Precision (fraud):    0.941
+# Recall (fraud):       0.836
+# PR-AUC:               0.936
+# Best threshold:       -0.418
