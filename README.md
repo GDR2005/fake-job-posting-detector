@@ -226,19 +226,3 @@ Edit `model.py` → `make_model_pipeline()` and `MODEL_PARAMS` in `config.py`
 
 ### Adjust Threshold Strategy
 Edit `evaluate.py` → `find_best_threshold()` (currently maximizes F1 on fraud class)
-
----
-
-## 📝 License
-
-MIT License — feel free to use and modify.
-
----
-
-## 🤝 Contributing
-
-1. Fork the repo
-2. Create feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit changes (`git commit -m 'Add amazing feature'`)
-4. Push to branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
