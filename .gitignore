@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+env/
+.env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Model artifacts (large files)
+*.joblib
+*.pkl
+*.model
+
+# Outputs (regenerated on each run)
+results/
+*.png
+
+# Data (if large - keep cleaned_jobs.csv if small)
+# data/*.csv
+
+# Logs
+*.log
