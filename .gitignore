@@ -1,11 +1,18 @@
-# Python
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
 
+# Distribution / packaging
+*.egg-info/
+dist/
+build/
+*.egg
+
 # Virtual environments
 venv/
 env/
+.venv/
 .env/
 
 # IDE
@@ -18,17 +25,16 @@ env/
 .DS_Store
 Thumbs.db
 
-# Model artifacts (large files)
-*.joblib
-*.pkl
-*.model
-
-# Outputs (regenerated on each run)
+# Project outputs
 results/
+models/
+data/
+*.joblib
+metrics.json
 *.png
-
-# Data (if large - keep cleaned_jobs.csv if small)
-# data/*.csv
 
 # Logs
 *.log
+
+# Jupyter
+.ipynb_checkpoints/

@@ -23,16 +23,18 @@ A machine learning system to detect fraudulent job postings using **TF-IDF + Chi
 ```
 fake-job-posting-detector/
 ├── config.py           # All constants & hyperparameters
-├── data.py             # Loading, cleaning, stratified splitting
+├── data.py             # Loading, cleaning, stratified splitting, MinHash dedup, GroupKFold
 ├── features.py         # TF-IDF vectorizer + SelectKBest(chi2, k=20000)
-├── model.py            # LinearSVC & LogisticRegression pipelines (no class_weight)
-├── evaluate.py         # Cross-validation, threshold tuning, metrics, plotting
-├── train.py            # Training CLI
-├── predict.py          # Batch inference CLI
-├── quick_predict.py    # Interactive single prediction
+├── model.py            # LinearSVC, LogisticRegression, NaiveBayes (with class_weight)
+├── evaluate.py         # CV, threshold tuning, bootstrap CIs, model comparison, plotting
+├── train.py            # Training CLI (with leakage prevention, hyperparameter search)
+├── predict.py          # Batch inference CLI (auto threshold, proper NaN/cleaning)
+├── quick_predict.py    # Interactive single prediction (multi-line, coef×TF-IDF ranking)
 ├── __main__.py         # Unified entry: python -m fake_job_detector train|predict
-├── requirements.txt    # Dependencies
+├── pyproject.toml      # Package config, entry points
+├── requirements.txt    # Pinned dependencies
 ├── .gitignore          # Excludes artifacts, cache, venv
+├── tests/              # Unit tests
 ├── cleaned_jobs.csv    # Training data (17,553 rows)
 └── results/            # Generated: model, metrics, plots
 ```
@@ -68,18 +70,26 @@ python -m fake_job_detector train --data cleaned_jobs.csv
 |------|---------|-------------|
 | `--data` | `cleaned_jobs.csv` | Input CSV path |
 | `--out` | `results/` | Output directory |
-| `--model` | `LinearSVC` | `LinearSVC` or `LogisticRegression` |
+| `--model` | `LinearSVC` | `LinearSVC`, `LogisticRegression`, `NaiveBayes`, or `all` |
 | `--select-k` | `20000` | Chi2 features (0 = disable selection) |
 | `--ngram-max` | `2` | 1=unigrams, 2=bigrams |
 | `--n-jobs` | `1` | Parallel CV jobs |
+| `--class-weight` | `None` | `None` or `balanced` (for LinearSVC/LogisticRegression) |
+| `--no-dedup` | `False` | Disable near-duplicate removal (MinHash) |
+| `--group-col` | `company_profile` | Column for group-based splitting |
+| `--min-precision` | `None` | Set threshold to achieve minimum precision (e.g., 0.9) |
+| `--bootstrap` | `False` | Compute bootstrap 95% confidence intervals |
 
 **Outputs in `results/`**:
-- `LinearSVC_pipeline.joblib` — trained model
+- `{model}_pipeline.joblib` — trained model (with saved threshold)
 - `metrics.json` — CV & test metrics, top terms
-- `top_terms_LinearSVC.png` — most discriminative terms
-- `confusion_LinearSVC.png` — confusion matrices
-- `pr_curve_test.png` — Precision-Recall curve
-- `cv_performance.png` — CV metrics with error bars
+- `metrics_comparison.json` — combined metrics (when `--model all`)
+- `top_terms_{model}.png` — most discriminative terms
+- `confusion_{model}.png` — confusion matrices
+- `pr_curve_test_{model}.png` — Precision-Recall curve
+- `cv_performance_{model}.png` — CV metrics with error bars
+- `pr_curve_test_comparison.png` — PR curve comparison (when `--model all`)
+- `cv_performance_comparison.png` — CV comparison (when `--model all`)
 
 ---
 
@@ -218,10 +228,61 @@ print(terms["fraud(1)"])
 
 ---
 
+## 🛡️ Leakage Prevention & Robust Evaluation
+
+### Near-Duplicate Removal (MinHash)
+Template-based fraud postings often appear in both train and test sets, inflating metrics.
+```bash
+# Enable MinHash deduplication (default: on)
+python train.py --data cleaned_jobs.csv
+
+# Disable if needed
+python train.py --data cleaned_jobs.csv --no-dedup
+```
+
+### Group-Based Splitting (GroupKFold)
+Prevents leakage by keeping all postings from the same company/template together.
+```bash
+# Uses company_profile by default (set in config.py)
+python train.py --data cleaned_jobs.csv --group-col company_profile
+```
+
+### Bootstrap Confidence Intervals
+Reports 95% CIs for all metrics (critical with only ~137 fraud cases in test).
+```bash
+python train.py --data cleaned_jobs.csv --bootstrap
+```
+
+### Precision-Targeted Threshold
+Set threshold to guarantee minimum precision (e.g., 90% of flagged are truly fraud).
+```bash
+python train.py --data cleaned_jobs.csv --min-precision 0.9
+```
+
+---
+
+## 🔬 Model Comparison & Hyperparameter Tuning
+
+### Compare All Models
+```bash
+python train.py --data cleaned_jobs.csv --model all
+```
+Trains LinearSVC, LogisticRegression, and NaiveBayes with GridSearchCV, outputs comparison plots.
+
+### Enable Class Weights
+```bash
+python train.py --data cleaned_jobs.csv --model LinearSVC --class-weight balanced
+```
+
+### Custom Hyperparameter Grids
+Edit `config.py` → `PARAM_GRID` dict for each model.
+
+---
+
 ## 🛠️ Customization
 
 ### Change Text Cleaning
-Edit `data.py` → `clean_text()` function
+Edit `data.py` → `clean_text()` function (now preserves Unicode, $, !, short digits)
 
 ### Modify TF-IDF Parameters
 Edit `config.py` → `TFIDF_PARAMS` dict
@@ -233,4 +294,4 @@ Edit `features.py` → `make_feature_pipeline()` (e.g., use `mutual_info_classif
 Edit `model.py` → `make_model_pipeline()` and `MODEL_PARAMS` in `config.py`
 
 ### Adjust Threshold Strategy
-Edit `evaluate.py` → `find_best_threshold()` (currently maximizes F1 on fraud class)
+Edit `evaluate.py` → `find_best_threshold()` or use `--min-precision` flag

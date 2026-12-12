@@ -13,9 +13,16 @@ from sklearn.metrics import (
     average_precision_score, classification_report, f1_score,
     precision_recall_curve, precision_score, recall_score,
 )
-from sklearn.model_selection import StratifiedKFold, cross_val_predict, cross_validate
+from sklearn.model_selection import (
+    StratifiedKFold, cross_val_predict, cross_validate,
+    GridSearchCV, GroupKFold
+)
+from sklearn.naive_bayes import MultinomialNB
 
-from .config import SEED, CV_SPLITS, CV_SCORING
+from .config import (
+    SEED, CV_SPLITS, CV_SCORING,
+    BOOTSTRAP_N_ITER, BOOTSTRAP_CONFIDENCE, PARAM_GRID,
+)
 from .model import get_decision_scores
 
 
@@ -161,3 +168,146 @@ def plot_cv_performance(summary, out_path):
 def save_metrics(summary, out_path):
     """Save metrics JSON."""
     out_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+
+
+def bootstrap_confidence_intervals(y_true, y_pred, y_scores, n_iter=1000, confidence=0.95):
+    """
+    Compute bootstrap confidence intervals for metrics.
+    Returns dict with (mean, lower, upper) for each metric.
+    """
+    np.random.seed(SEED)
+    n = len(y_true)
+    metrics = {
+        "accuracy": [],
+        "precision": [],
+        "recall": [],
+        "f1": [],
+        "pr_auc": [],
+    }
+
+    for _ in range(n_iter):
+        idx = np.random.choice(n, n, replace=True)
+        yt = y_true[idx]
+        yp = y_pred[idx]
+        ys = y_scores[idx]
+
+        # Skip if no positive samples in bootstrap sample
+        if yt.sum() == 0:
+            continue
+
+        metrics["accuracy"].append(accuracy_score(yt, yp))
+        metrics["precision"].append(precision_score(yt, yp, zero_division=0))
+        metrics["recall"].append(recall_score(yt, yp))
+        metrics["f1"].append(f1_score(yt, yp))
+        metrics["pr_auc"].append(average_precision_score(yt, ys))
+
+    alpha = (1 - confidence) / 2
+    result = {}
+    for metric, values in metrics.items():
+        if values:
+            arr = np.array(values)
+            result[metric] = {
+                "mean": float(arr.mean()),
+                "lower": float(np.percentile(arr, alpha * 100)),
+                "upper": float(np.percentile(arr, (1 - alpha) * 100)),
+                "std": float(arr.std()),
+            }
+        else:
+            result[metric] = {"mean": 0, "lower": 0, "upper": 0, "std": 0}
+
+    return result
+
+
+def find_threshold_by_precision(y_true, y_scores, min_precision=0.9):
+    """
+    Find threshold that achieves at least min_precision on fraud class.
+    Returns highest threshold meeting precision requirement.
+    """
+    p, r, th = precision_recall_curve(y_true, y_scores)
+    valid = p[:-1] >= min_precision
+    if not valid.any():
+        return 0.0  # fallback
+    # Return highest threshold that meets precision requirement
+    best_idx = np.where(valid)[0][-1]
+    return float(th[best_idx])
+
+
+def compare_models(X, y, models=None, cv_splits=5, n_jobs=1, group_col=None):
+    """
+    Compare multiple models with hyperparameter tuning.
+    Returns dict with best params, CV scores, and test predictions for each model.
+    """
+    from .model import make_model_pipeline
+    from .data import get_group_kfold_splits
+
+    if models is None:
+        models = ["LinearSVC", "LogisticRegression", "NaiveBayes"]
+
+    cv = get_group_kfold_splits(pd.DataFrame({"text": X, "target": y}),
+                                 n_splits=cv_splits, group_col=group_col)
+
+    results = {}
+
+    for model_name in models:
+        print(f"\n=== Comparing {model_name} ===")
+
+        if model_name == "NaiveBayes":
+            # Naive Bayes needs different pipeline (no feature selection for MultinomialNB)
+            from .features import make_feature_pipeline
+            base_pipe = Pipeline([
+                ("tfidf", make_tfidf(2)),
+                ("clf", MultinomialNB())
+            ])
+            param_grid = {
+                "tfidf__ngram_range": [(1, 1), (1, 2)],
+                "tfidf__min_df": [2, 3, 5],
+                "tfidf__max_df": [0.85, 0.9, 0.95],
+                "clf__alpha": [0.01, 0.1, 1.0],
+            }
+        else:
+            base_pipe = make_model_pipeline(model_name, select_k=20000)
+            param_grid = PARAM_GRID.get(model_name, {})
+
+        if param_grid:
+            gs = GridSearchCV(
+                base_pipe, param_grid, cv=cv,
+                scoring="f1", n_jobs=n_jobs, verbose=0
+            )
+            gs.fit(X, y)
+            best_pipe = gs.best_estimator_
+            best_params = gs.best_params_
+            cv_scores = gs.cv_results_["mean_test_score"][gs.best_index_]
+            print(f"  Best params: {best_params}")
+            print(f"  Best CV F1: {cv_scores:.4f}")
+        else:
+            # No tuning, just CV
+            cv_obj = list(cv)
+            from sklearn.model_selection import cross_val_score
+            scores = cross_val_score(base_pipe, X, y, cv=cv_obj, scoring="f1", n_jobs=n_jobs)
+            best_pipe = base_pipe.fit(X, y)
+            best_params = {}
+            cv_scores = scores.mean()
+            print(f"  CV F1: {cv_scores:.4f} ± {scores.std():.4f}")
+
+        # Final fit
+        best_pipe.fit(X, y)
+
+        # Find best threshold
+        from .evaluate import find_best_threshold
+        best_th, _ = find_best_threshold(best_pipe, X, y, n_jobs=n_jobs)
+        best_pipe.threshold_ = best_th
+
+        results[model_name] = {
+            "pipeline": best_pipe,
+            "best_params": best_params,
+            "cv_f1": float(cv_scores),
+            "best_threshold": best_th,
+        }
+
+    return results
+
+
+def make_tfidf(ngram_max=2):
+    """Create TF-IDF vectorizer (imported from features to avoid circular import)."""
+    from .features import make_tfidf as _make_tfidf
+    return _make_tfidf(ngram_max)

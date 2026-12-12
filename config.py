@@ -57,6 +57,34 @@ TEST_SIZE = 0.2
 CV_SPLITS = 5
 CV_SCORING = ["accuracy", "precision", "recall", "f1", "average_precision"]
 
+# Near-deduplication (MinHash)
+MINHASH_NUM_PERM = 128
+MINHASH_THRESHOLD = 0.85
+DEDUP_BY = "company_profile"  # or "template" for text-based
+
+# Bootstrap confidence intervals
+BOOTSTRAP_N_ITER = 1000
+BOOTSTRAP_CONFIDENCE = 0.95
+
+# Hyperparameter search
+PARAM_GRID = {
+    "LinearSVC": {
+        "clf__C": [0.1, 1.0, 10.0],
+        "tfidf__ngram_range": [(1, 1), (1, 2)],
+        "tfidf__min_df": [2, 3, 5],
+        "tfidf__max_df": [0.85, 0.9, 0.95],
+        "select__k": [10000, 20000, 30000],
+    },
+    "LogisticRegression": {
+        "clf__C": [0.1, 1.0, 10.0, 100.0],
+        "clf__class_weight": [None, "balanced"],
+        "tfidf__ngram_range": [(1, 1), (1, 2)],
+        "tfidf__min_df": [2, 3, 5],
+        "tfidf__max_df": [0.85, 0.9, 0.95],
+        "select__k": [10000, 20000, 30000],
+    },
+}
+
 # Defaults
 DEFAULT_MODEL = "LinearSVC"
 DEFAULT_NGRAM_MAX = 2

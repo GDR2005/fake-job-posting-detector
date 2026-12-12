@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Quick interactive prediction - paste job details, get fraud probability
+Quick interactive prediction - paste job details, get fraud decision score
 """
 import joblib
 import sys
@@ -11,6 +11,22 @@ from .config import TEXT_COLS
 from .data import clean_text
 from .model import get_decision_scores
 from .predict import get_saved_threshold
+
+
+def read_multiline(prompt: str) -> str:
+    """Read multiple lines until empty line (double Enter)."""
+    print(prompt)
+    print("(Press Enter on empty line to finish)")
+    lines = []
+    while True:
+        try:
+            line = input()
+            if line == "":
+                break
+            lines.append(line)
+        except EOFError:
+            break
+    return "\n".join(lines)
 
 
 def main():
@@ -30,21 +46,25 @@ def main():
     print(f"Threshold: {BEST_THRESHOLD:.3f} (tuned for max F1)")
     print("-" * 60)
     print("Enter job details below.")
-    print("You can paste full text OR fill fields one by one.")
-    print("Press Enter on EMPTY line to submit.")
+    print("You can paste full text (multi-line) OR fill fields one by one.")
+    print("Press Enter on EMPTY line to finish multi-line input.")
     print("=" * 60)
 
-    # Collect input
-    inputs = {}
-    for col in TEXT_COLS:
-        val = input(f"{col}: ").strip()
-        inputs[col] = val if val else ""
+    # Option 1: Multi-line raw text paste
+    print("\nOption 1: Paste full job text (multi-line)")
+    raw = read_multiline("Paste job text:")
 
-    # Also allow raw text paste
-    raw = input("\nOr paste full job text (optional): ").strip()
-    if raw:
+    if raw.strip():
         text = clean_text(raw)
     else:
+        # Option 2: Field by field
+        print("\nOption 2: Fill fields individually")
+        print("(Press Enter to skip empty fields)")
+        inputs = {}
+        for col in TEXT_COLS:
+            val = input(f"{col}: ").strip()
+            inputs[col] = val if val else ""
+
         # Combine fields
         combined = " ".join(inputs[col] for col in TEXT_COLS)
         text = clean_text(combined)
@@ -66,25 +86,44 @@ def main():
     print(f"Distance from threshold: {abs(score - BEST_THRESHOLD):.4f}")
     print("=" * 60)
 
-    # Show top contributing terms (simplified)
+    # Show top contributing terms (coef × TF-IDF weight)
     if hasattr(pipe.named_steps['clf'], 'coef_'):
-        from features import get_feature_names
+        from .features import get_feature_names
         import numpy as np
         names = np.array(get_feature_names(pipe))
         coef = pipe.named_steps['clf'].coef_.ravel()
+
         # Find which features are active in this text
         vec = pipe.named_steps['tfidf']
         X_vec = vec.transform([text])
         if 'select' in pipe.named_steps:
             X_vec = pipe.named_steps['select'].transform(X_vec)
+
         active_idx = X_vec.nonzero()[1]
         if len(active_idx) > 0:
-            active_coefs = [(names[i], coef[i], X_vec[0, i]) for i in active_idx]
-            active_coefs.sort(key=lambda x: x[1], reverse=True)
-            print("\nTop contributing terms in this posting:")
-            for term, c, val in active_coefs[:10]:
-                direction = "→ FRAUD" if c > 0 else "→ LEGIT"
-                print(f"  {term:<30} coef={c:+.3f} {direction}")
+            # Contribution = coefficient × TF-IDF value
+            active_contribs = []
+            for i in active_idx:
+                contrib = coef[i] * X_vec[0, i]
+                active_contribs.append((names[i], coef[i], X_vec[0, i], contrib))
+
+            # Sort by absolute contribution (impact on decision)
+            active_contribs.sort(key=lambda x: abs(x[3]), reverse=True)
+
+            print("\nTop contributing terms (coef × TF-IDF weight):")
+            print("  " + "-" * 56)
+            fraud_terms = [(t, c, v, w) for t, c, v, w in active_contribs if c > 0]
+            legit_terms = [(t, c, v, w) for t, c, v, w in active_contribs if c < 0]
+
+            if fraud_terms:
+                print("  → Pushing toward FRAUD:")
+                for term, c, val, contrib in fraud_terms[:5]:
+                    print(f"    {term:<25} coef={c:+.3f} × tfidf={val:.3f} = {contrib:+.3f}")
+
+            if legit_terms:
+                print("  → Pushing toward LEGITIMATE:")
+                for term, c, val, contrib in legit_terms[:5]:
+                    print(f"    {term:<25} coef={c:+.3f} × tfidf={val:.3f} = {contrib:+.3f}")
 
 
 if __name__ == "__main__":
