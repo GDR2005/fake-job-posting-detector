@@ -15,8 +15,8 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import StratifiedKFold, cross_val_predict, cross_validate
 
-from config import SEED, CV_SPLITS, CV_SCORING
-from model import get_decision_scores
+from .config import SEED, CV_SPLITS, CV_SCORING
+from .model import get_decision_scores
 
 
 def cross_validate_model(pipe, X, y, n_jobs=1):
@@ -73,15 +73,21 @@ def evaluate_on_test(pipe, X_test, y_test, best_th):
 
 
 def get_top_terms(pipe, k=20):
-    """Extract top k positive/negative coefficients with feature names."""
+    """Extract top k positive/negative coefficients with feature names.
+
+    For legit (class 0): most negative coefficients first (strongest legit indicators)
+    For fraud (class 1): most positive coefficients first (strongest fraud indicators)
+    """
     from features import get_feature_names
     vec = pipe.named_steps["tfidf"]
     clf = pipe.named_steps["clf"]
     names = np.array(get_feature_names(pipe))
     coef = clf.coef_.ravel()
     order = np.argsort(coef)
+    # legit(0): strongest negative coefs first (order[:k] is already most negative to least)
+    # fraud(1): strongest positive coefs first (order[-k:] is least positive to most, so reverse)
     return {
-        "legit(0)": list(zip(names[order[:k]][::-1], coef[order[:k]][::-1].round(3))),
+        "legit(0)": list(zip(names[order[:k]], coef[order[:k]].round(3))),
         "fraud(1)": list(zip(names[order[-k:]][::-1], coef[order[-k:]][::-1].round(3))),
     }
 

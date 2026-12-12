@@ -7,9 +7,10 @@ import joblib
 import sys
 from pathlib import Path
 
-from config import TEXT_COLS
-from data import clean_text
-from model import get_decision_scores
+from .config import TEXT_COLS
+from .data import clean_text
+from .model import get_decision_scores
+from .predict import get_saved_threshold
 
 
 def main():
@@ -19,7 +20,8 @@ def main():
         sys.exit(1)
 
     pipe = joblib.load(model_path)
-    BEST_THRESHOLD = -0.418  # From training
+    # Use saved threshold from model, fallback to -0.418
+    BEST_THRESHOLD = get_saved_threshold(pipe, -0.418)
 
     print("=" * 60)
     print("FAKE JOB POSTING DETECTOR - Quick Prediction")
@@ -61,7 +63,7 @@ def main():
     print(f"Decision Score: {score:.4f}")
     print(f"Threshold:      {BEST_THRESHOLD:.4f}")
     print(f"Prediction:     {'🚨 FRAUDULENT' if is_fraud else '✅ LEGITIMATE'}")
-    print(f"Confidence:     {abs(score - BEST_THRESHOLD):.4f} from threshold")
+    print(f"Distance from threshold: {abs(score - BEST_THRESHOLD):.4f}")
     print("=" * 60)
 
     # Show top contributing terms (simplified)

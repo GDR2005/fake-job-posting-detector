@@ -7,13 +7,13 @@ import argparse
 import joblib
 from pathlib import Path
 
-from config import (
+from .config import (
     DEFAULT_MODEL, DEFAULT_NGRAM_MAX, DEFAULT_SELECT_K,
     DEFAULT_N_JOBS, SEED, TEST_SIZE, OUTPUT_DIR,
 )
-from data import load_data, train_test_split_stratified
-from model import make_model_pipeline
-from evaluate import (
+from .data import load_data, train_test_split_stratified
+from .model import make_model_pipeline
+from .evaluate import (
     cross_validate_model, find_best_threshold, evaluate_on_test,
     get_top_terms, plot_top_terms, plot_confusion,
     plot_pr_curves, plot_cv_performance, save_metrics,
@@ -77,7 +77,12 @@ def main():
     plot_confusion(y_te, test_results["pred_default"], test_results["pred_tuned"],
                    args.model, out / f"confusion_{args.model}.png")
 
-    # 8) Build summary dict
+    # 8) PR curve & CV performance plots (promised in README)
+    plot_pr_curves({args.model: test_results}, y_te, out / f"pr_curve_test.png")
+    cv_summary_for_plot = {args.model: {"cv_mean_std": {k: [float(m), float(s)] for k, (m, s) in cv_summary.items()}}}
+    plot_cv_performance(cv_summary_for_plot, out / "cv_performance.png")
+
+    # 9) Build summary dict
     summary = {
         args.model: {
             "cv_mean_std": {k: [float(m), float(s)] for k, (m, s) in cv_summary.items()},
@@ -89,6 +94,8 @@ def main():
     }
 
     # 9) Save model & metrics
+    # Save threshold with the pipeline for consistent inference
+    pipe.threshold_ = float(best_th)
     joblib.dump(pipe, out / f"{args.model}_pipeline.joblib")
     save_metrics(summary, out / "metrics.json")
     print(f"\nSaved outputs to: {out.resolve()}")

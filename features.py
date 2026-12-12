@@ -7,7 +7,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.feature_selection import SelectKBest, chi2
 from sklearn.pipeline import Pipeline
 
-from config import TFIDF_PARAMS, SELECT_K
+from .config import TFIDF_PARAMS, SELECT_K
 
 
 def make_tfidf(ngram_max=2):

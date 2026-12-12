@@ -19,10 +19,17 @@ TARGET = "fraudulent"
 URL_RE = r"(https?://\S+|www\.\S+)"
 EMAIL_RE = r"\S+@\S+"
 HTML_RE = r"<[^>]+>"
-NON_ASCII_RE = r"[^\x00-\x7F]+"
-DIGITS_RE = r"\d+"
-NON_ALPHA_RE = r"[^a-z_\s]"
+# Keep Unicode letters (for non-English content), replace only control chars
+NON_ASCII_RE = r"[\x00-\x1F\x7F-\x9F]+"
+# Keep digits but normalize long sequences (salary amounts) - replace 4+ digits
+DIGITS_RE = r"\d{4,}"
+# Keep underscores, currency symbols ($ £ €), exclamation, but remove other punctuation
+NON_ALPHA_RE = r"[^a-z_\s$£€!]"
 SPACES_RE = r"\s+"
+
+# Obfuscation artifact patterns (from raw data preprocessing)
+URL_TOKEN_RE = r"#URL_\w+#"
+EMAIL_TOKEN_RE = r"#EMAIL_\w+#"
 
 # TF-IDF
 TFIDF_PARAMS = {

@@ -4,7 +4,6 @@
 CLI entry point: python -m fake_job_detector train|predict ...
 """
 import sys
-import subprocess
 
 
 def main():

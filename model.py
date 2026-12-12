@@ -7,14 +7,15 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.svm import LinearSVC
 from sklearn.pipeline import Pipeline
 
-from config import MODEL_PARAMS
-from features import make_feature_pipeline
+from .config import MODEL_PARAMS, SELECT_K
+from .features import make_feature_pipeline
 
 
-def make_model_pipeline(model_name: str, ngram_max=2, select_k=0):
+def make_model_pipeline(model_name: str, ngram_max=2, select_k=SELECT_K):
     """
     Build full pipeline: TF-IDF -> (optional SelectKBest) -> Classifier.
     No class_weight in any model.
+    Default select_k uses config.SELECT_K (20000) to match training config.
     """
     if model_name not in MODEL_PARAMS:
         raise ValueError(f"Unknown model: {model_name}. Choose from {list(MODEL_PARAMS.keys())}")

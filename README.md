@@ -48,6 +48,7 @@ pip install -r requirements.txt
 ```
 
 **Requirements**: Python 3.8+, pandas, numpy, scikit-learn, matplotlib, joblib
+**Install**: `pip install -e .` (editable install, makes `python -m fake_job_detector` work)
 
 ---
 
@@ -86,7 +87,10 @@ python -m fake_job_detector train --data cleaned_jobs.csv
 
 #### Option 1: Batch CSV (recommended)
 ```bash
-# Use tuned threshold (-0.418 from training)
+# Use tuned threshold saved in model (recommended)
+python predict.py --model results/LinearSVC_pipeline.joblib --input new_jobs.csv
+
+# Or override threshold manually
 python predict.py --model results/LinearSVC_pipeline.joblib --input new_jobs.csv --threshold -0.418
 ```
 **Input CSV** needs columns: `title`, `company_profile`, `description`, `requirements`, `benefits`
@@ -94,11 +98,15 @@ python predict.py --model results/LinearSVC_pipeline.joblib --input new_jobs.csv
 
 **Output**: `new_jobs_pred.csv` with `fraud_pred` (0/1) and `fraud_score`
 
+> **Note**: The model now saves the tuned threshold automatically during training.
+> Use `--threshold` only to override the saved value.
+
 #### Option 2: Interactive Single Prediction
 ```bash
 python quick_predict.py
 ```
-Prompts for each field, or paste full text. Shows score, prediction, and contributing terms.
+Prompts for each field, or paste full text. Shows decision score, prediction, and contributing terms.
+Uses the threshold saved in the trained model automatically.
 
 ---
 

@@ -6,9 +6,10 @@ Data loading & preprocessing
 import re
 import pandas as pd
 
-from config import (
+from .config import (
     TEXT_COLS, TARGET, SEED,
     URL_RE, EMAIL_RE, HTML_RE, NON_ASCII_RE, DIGITS_RE, NON_ALPHA_RE, SPACES_RE,
+    URL_TOKEN_RE, EMAIL_TOKEN_RE,
 )
 
 # Compile regex patterns once
@@ -19,17 +20,33 @@ NON_ASCII_RE_C = re.compile(NON_ASCII_RE)
 DIGITS_RE_C = re.compile(DIGITS_RE)
 NON_ALPHA_RE_C = re.compile(NON_ALPHA_RE)
 SPACES_RE_C = re.compile(SPACES_RE)
+URL_TOKEN_RE_C = re.compile(URL_TOKEN_RE)
+EMAIL_TOKEN_RE_C = re.compile(EMAIL_TOKEN_RE)
 
 
 def clean_text(s: str) -> str:
-    """Normalize and clean a single text string."""
+    """Normalize and clean a single text string.
+
+    Preserves:
+    - Unicode letters (non-English content)
+    - Currency symbols ($ £ €)
+    - Exclamation marks (!)
+    - Short digit sequences (1-3 digits like years, counts)
+    Handles:
+    - HTML tags, URLs, emails -> tokens
+    - Long digit sequences (4+) -> numtoken (salaries, phone numbers)
+    - Obfuscation artifacts (#URL_xxxx#, #EMAIL_xxxx#) -> urltoken/emailtoken
+    """
     s = s.lower()
     s = HTML_RE_C.sub(" ", s)
     s = URL_RE_C.sub(" urltoken ", s)
     s = EMAIL_RE_C.sub(" emailtoken ", s)
-    s = NON_ASCII_RE_C.sub(" ", s)
-    s = DIGITS_RE_C.sub(" numtoken ", s)
-    s = NON_ALPHA_RE_C.sub(" ", s)
+    # Handle obfuscation artifacts from raw data
+    s = URL_TOKEN_RE_C.sub(" urltoken ", s)
+    s = EMAIL_TOKEN_RE_C.sub(" emailtoken ", s)
+    s = NON_ASCII_RE_C.sub(" ", s)  # Only remove control chars, keep Unicode letters
+    s = DIGITS_RE_C.sub(" numtoken ", s)  # Only 4+ digit sequences
+    s = NON_ALPHA_RE_C.sub(" ", s)  # Keep $ £ € ! and underscores
     return SPACES_RE_C.sub(" ", s).strip()
 
 
