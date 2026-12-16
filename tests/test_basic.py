@@ -4,7 +4,10 @@
 Basic unit tests for Fake Job Posting Detector
 Run with: python -m pytest tests/ -v
 """
-import pytest
+try:
+    import pytest
+except ImportError:
+    pytest = None
 import pandas as pd
 import numpy as np
 

@@ -61,7 +61,7 @@ import joblib
 pipe = joblib.load('results/LinearSVC_pipeline.joblib')
 
 # Predict on new text
-text = 'Work from home! Earn \$5000/week! No experience needed! Click link to apply.'
+text = 'Work from home! Earn $5000/week! No experience needed! Click link to apply.'
 score = get_decision_scores(pipe, [text])[0]
 is_fraud = score > -0.418
 print(f'Score: {score:.4f} | Fraud: {is_fraud}')

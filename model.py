@@ -8,8 +8,12 @@ from sklearn.svm import LinearSVC
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 
-from .config import MODEL_PARAMS, SELECT_K
-from .features import make_feature_pipeline
+try:
+    from .config import MODEL_PARAMS, SELECT_K
+    from .features import make_feature_pipeline
+except ImportError:
+    from config import MODEL_PARAMS, SELECT_K
+    from features import make_feature_pipeline
 
 
 def make_model_pipeline(model_name: str, ngram_max=2, select_k=SELECT_K, class_weight=None):
@@ -46,7 +50,13 @@ def get_decision_scores(pipeline, X):
     For LinearSVC: decision_function
     For LogisticRegression: predict_proba[:, 1] (probability of fraud class)
     For NaiveBayes: predict_proba[:, 1]
+
+    Accepts either a fitted sklearn Pipeline or a dict bundle with key 'pipeline'.
     """
+    # Support dict bundles saved by older runs/tools
+    if isinstance(pipeline, dict) and "pipeline" in pipeline:
+        pipeline = pipeline["pipeline"]
+
     clf = pipeline.named_steps["clf"]
     if hasattr(clf, "decision_function"):
         return pipeline.decision_function(X)

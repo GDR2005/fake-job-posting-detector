@@ -19,11 +19,18 @@ from sklearn.model_selection import (
 )
 from sklearn.naive_bayes import MultinomialNB
 
-from .config import (
-    SEED, CV_SPLITS, CV_SCORING,
-    BOOTSTRAP_N_ITER, BOOTSTRAP_CONFIDENCE, PARAM_GRID,
-)
-from .model import get_decision_scores
+try:
+    from .config import (
+        SEED, CV_SPLITS, CV_SCORING,
+        BOOTSTRAP_N_ITER, BOOTSTRAP_CONFIDENCE, PARAM_GRID,
+    )
+    from .model import get_decision_scores
+except ImportError:
+    from config import (
+        SEED, CV_SPLITS, CV_SCORING,
+        BOOTSTRAP_N_ITER, BOOTSTRAP_CONFIDENCE, PARAM_GRID,
+    )
+    from model import get_decision_scores
 
 
 def cross_validate_model(pipe, X, y, n_jobs=1):

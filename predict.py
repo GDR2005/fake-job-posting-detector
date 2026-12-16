@@ -9,19 +9,62 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 
-from .config import TEXT_COLS
-from .data import clean_text
-from .model import get_decision_scores
+try:
+    from .config import TEXT_COLS
+    from .data import clean_text
+    from .model import get_decision_scores
+except ImportError:
+    from config import TEXT_COLS
+    from data import clean_text
+    from model import get_decision_scores
 
 
 def load_pipeline(model_path: str):
-    """Load a saved pipeline from disk."""
-    return joblib.load(model_path)
+    """Load a saved pipeline/model bundle from disk.
+
+    Supports:
+    - raw sklearn Pipeline (optionally with `threshold_` attribute)
+    - dict bundle: {"pipeline": Pipeline, "threshold": float, ...}
+    """
+    obj = joblib.load(model_path)
+    if isinstance(obj, dict) and "pipeline" in obj:
+        pipe = obj["pipeline"]
+        # Normalize threshold storage
+        if "threshold" in obj and not hasattr(pipe, "threshold_"):
+            try:
+                pipe.threshold_ = float(obj["threshold"])
+            except Exception:
+                pass
+        # Preserve metadata for callers that may want it
+        pipe._bundle_meta = {k: v for k, v in obj.items() if k != "pipeline"}
+        return pipe
+    return obj
 
 
 def get_saved_threshold(pipeline, default: float = 0.0) -> float:
-    """Extract saved threshold from pipeline, or return default."""
-    return getattr(pipeline, "threshold_", default)
+    """Extract saved threshold from pipeline/bundle, or return default."""
+    # dict bundle
+    if isinstance(pipeline, dict):
+        if "threshold" in pipeline:
+            try:
+                return float(pipeline["threshold"])
+            except Exception:
+                return default
+        pipeline = pipeline.get("pipeline", pipeline)
+    # pipeline attribute
+    if hasattr(pipeline, "threshold_"):
+        try:
+            return float(getattr(pipeline, "threshold_"))
+        except Exception:
+            return default
+    # metadata from normalized bundle
+    meta = getattr(pipeline, "_bundle_meta", None)
+    if isinstance(meta, dict) and "threshold" in meta:
+        try:
+            return float(meta["threshold"])
+        except Exception:
+            return default
+    return default
 
 
 def prepare_text(row):

@@ -3,14 +3,19 @@
 """
 Quick interactive prediction - paste job details, get fraud decision score
 """
-import joblib
 import sys
 from pathlib import Path
 
-from .config import TEXT_COLS
-from .data import clean_text
-from .model import get_decision_scores
-from .predict import get_saved_threshold
+try:
+    from .config import TEXT_COLS
+    from .data import clean_text
+    from .model import get_decision_scores
+    from .predict import get_saved_threshold, load_pipeline
+except ImportError:
+    from config import TEXT_COLS
+    from data import clean_text
+    from model import get_decision_scores
+    from predict import get_saved_threshold, load_pipeline
 
 
 def read_multiline(prompt: str) -> str:
@@ -35,7 +40,7 @@ def main():
         print(f"Model not found at {model_path}. Run training first.")
         sys.exit(1)
 
-    pipe = joblib.load(model_path)
+    pipe = load_pipeline(model_path)
     # Use saved threshold from model, fallback to -0.418
     BEST_THRESHOLD = get_saved_threshold(pipe, -0.418)
 
@@ -62,12 +67,19 @@ def main():
         print("(Press Enter to skip empty fields)")
         inputs = {}
         for col in TEXT_COLS:
-            val = input(f"{col}: ").strip()
+            try:
+                val = input(f"{col}: ").strip()
+            except EOFError:
+                val = ""
             inputs[col] = val if val else ""
 
         # Combine fields
         combined = " ".join(inputs[col] for col in TEXT_COLS)
         text = clean_text(combined)
+
+    # Fallback: if piped input was consumed as a single block (common on Windows), use it.
+    if not text and raw.strip():
+        text = clean_text(raw)
 
     if not text:
         print("No text provided.")
@@ -82,13 +94,16 @@ def main():
     print("=" * 60)
     print(f"Decision Score: {score:.4f}")
     print(f"Threshold:      {BEST_THRESHOLD:.4f}")
-    print(f"Prediction:     {'🚨 FRAUDULENT' if is_fraud else '✅ LEGITIMATE'}")
+    print(f"Prediction:     {'FRAUDULENT' if is_fraud else 'LEGITIMATE'}")
     print(f"Distance from threshold: {abs(score - BEST_THRESHOLD):.4f}")
     print("=" * 60)
 
-    # Show top contributing terms (coef × TF-IDF weight)
+    # Show top contributing terms (coef * TF-IDF weight)
     if hasattr(pipe.named_steps['clf'], 'coef_'):
-        from .features import get_feature_names
+        try:
+            from .features import get_feature_names
+        except ImportError:
+            from features import get_feature_names
         import numpy as np
         names = np.array(get_feature_names(pipe))
         coef = pipe.named_steps['clf'].coef_.ravel()
@@ -101,7 +116,7 @@ def main():
 
         active_idx = X_vec.nonzero()[1]
         if len(active_idx) > 0:
-            # Contribution = coefficient × TF-IDF value
+            # Contribution = coefficient * TF-IDF value
             active_contribs = []
             for i in active_idx:
                 contrib = coef[i] * X_vec[0, i]
@@ -110,20 +125,20 @@ def main():
             # Sort by absolute contribution (impact on decision)
             active_contribs.sort(key=lambda x: abs(x[3]), reverse=True)
 
-            print("\nTop contributing terms (coef × TF-IDF weight):")
+            print("\nTop contributing terms (coef * TF-IDF weight):")
             print("  " + "-" * 56)
             fraud_terms = [(t, c, v, w) for t, c, v, w in active_contribs if c > 0]
             legit_terms = [(t, c, v, w) for t, c, v, w in active_contribs if c < 0]
 
             if fraud_terms:
-                print("  → Pushing toward FRAUD:")
+                print("  Pushing toward FRAUD:")
                 for term, c, val, contrib in fraud_terms[:5]:
-                    print(f"    {term:<25} coef={c:+.3f} × tfidf={val:.3f} = {contrib:+.3f}")
+                    print(f"    {term:<25} coef={c:+.3f} * tfidf={val:.3f} = {contrib:+.3f}")
 
             if legit_terms:
-                print("  → Pushing toward LEGITIMATE:")
+                print("  Pushing toward LEGITIMATE:")
                 for term, c, val, contrib in legit_terms[:5]:
-                    print(f"    {term:<25} coef={c:+.3f} × tfidf={val:.3f} = {contrib:+.3f}")
+                    print(f"    {term:<25} coef={c:+.3f} * tfidf={val:.3f} = {contrib:+.3f}")
 
 
 if __name__ == "__main__":

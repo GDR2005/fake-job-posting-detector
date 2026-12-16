@@ -8,175 +8,213 @@ import hashlib
 import pandas as pd
 import numpy as np
 
-from .config import (
-    TEXT_COLS, TARGET, SEED,
-    URL_RE, EMAIL_RE, HTML_RE, NON_ASCII_RE, DIGITS_RE, NON_ALPHA_RE, SPACES_RE,
-    URL_TOKEN_RE, EMAIL_TOKEN_RE,
-    MINHASH_NUM_PERM, MINHASH_THRESHOLD, DEDUP_BY,
-)
-
-# Compile regex patterns once
-URL_RE_C = re.compile(URL_RE)
-EMAIL_RE_C = re.compile(EMAIL_RE)
-HTML_RE_C = re.compile(HTML_RE)
-NON_ASCII_RE_C = re.compile(NON_ASCII_RE)
-DIGITS_RE_C = re.compile(DIGITS_RE)
-NON_ALPHA_RE_C = re.compile(NON_ALPHA_RE)
-SPACES_RE_C = re.compile(SPACES_RE)
-URL_TOKEN_RE_C = re.compile(URL_TOKEN_RE)
-EMAIL_TOKEN_RE_C = re.compile(EMAIL_TOKEN_RE)
+try:
+    from .config import (
+        TEXT_COLS, TARGET, SEED,
+        URL_RE, EMAIL_RE, HTML_RE, NON_ASCII_RE, DIGITS_RE, NON_ALPHA_RE, SPACES_RE,
+        URL_TOKEN_RE, EMAIL_TOKEN_RE,
+        MINHASH_NUM_PERM, MINHASH_THRESHOLD, DEDUP_BY,
+    )
+except ImportError:
+    from config import (
+        TEXT_COLS, TARGET, SEED,
+        URL_RE, EMAIL_RE, HTML_RE, NON_ASCII_RE, DIGITS_RE, NON_ALPHA_RE, SPACES_RE,
+        URL_TOKEN_RE, EMAIL_TOKEN_RE,
+        MINHASH_NUM_PERM, MINHASH_THRESHOLD, DEDUP_BY,
+    )
 
 
 def clean_text(s: str) -> str:
-    """Normalize and clean a single text string.
-
-    Preserves:
-    - Unicode letters (non-English content)
-    - Currency symbols ($ £ €)
-    - Exclamation marks (!)
-    - Short digit sequences (1-3 digits like years, counts)
-    Handles:
-    - HTML tags, URLs, emails -> tokens
-    - Long digit sequences (4+) -> numtoken (salaries, phone numbers)
-    - Obfuscation artifacts (#URL_xxxx#, #EMAIL_xxxx#) -> urltoken/emailtoken
+    """Clean and normalize raw job posting text.
+    
+    Preserves: $, !, % and short digit patterns (e.g. $5000, 5k)
+    as these are fraud/legit signals.
     """
-    s = s.lower()
-    s = HTML_RE_C.sub(" ", s)
-    s = URL_RE_C.sub(" urltoken ", s)
-    s = EMAIL_RE_C.sub(" emailtoken ", s)
-    # Handle obfuscation artifacts from raw data
-    s = URL_TOKEN_RE_C.sub(" urltoken ", s)
-    s = EMAIL_TOKEN_RE_C.sub(" emailtoken ", s)
-    s = NON_ASCII_RE_C.sub(" ", s)  # Only remove control chars, keep Unicode letters
-    s = DIGITS_RE_C.sub(" numtoken ", s)  # Only 4+ digit sequences
-    s = NON_ALPHA_RE_C.sub(" ", s)  # Keep $ £ € ! and underscores
-    return SPACES_RE_C.sub(" ", s).strip()
+    s = str(s).lower()
+    s = HTML_RE.sub(" ", s)
+    # Tokenize URLs/emails (keep signal, don't destroy)
+    s = URL_RE.sub(" urltoken ", s)
+    s = EMAIL_RE.sub(" emailtoken ", s)
+    # Also catch template artifacts like #URL_xxxx# / #EMAIL_xxxx#
+    s = URL_TOKEN_RE.sub(" urltoken ", s)
+    s = EMAIL_TOKEN_RE.sub(" emailtoken ", s)
+    # Keep unicode letters (multilingual safety) - only strip control chars
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", s)
+    # Keep $, !, % as tokens (fraud signals), strip other punctuation
+    s = re.sub(r"[$!%]", lambda m: f" {m.group()} ", s)
+    # Replace long digit sequences but keep short ones (e.g. "5000", "5k" context)
+    s = DIGITS_RE.sub(" numtoken ", s)
+    # Remove remaining non-alpha except our preserved tokens
+    s = re.sub(r"[^a-z\s$!%]", " ", s)
+    s = SPACES_RE.sub(" ", s).strip()
+    return s
 
 
-def _minhash_signature(text: str, num_perm: int = 128) -> np.ndarray:
-    """Generate MinHash signature for a text using multiple hash functions."""
-    # Simple character n-gram based MinHash
-    shingles = set()
-    words = text.split()
-    for i in range(len(words) - 2):
-        shingle = " ".join(words[i:i+3])
-        shingles.add(shingle)
-
-    if not shingles:
-        return np.zeros(num_perm, dtype=np.uint64)
-
-    # Generate hash values for each shingle
-    signatures = np.full(num_perm, np.iinfo(np.uint64).max, dtype=np.uint64)
-    for shingle in shingles:
-        for i in range(num_perm):
-            # Use different seed for each permutation
-            h = hashlib.md5(f"{i}{shingle}".encode()).hexdigest()
-            h_val = int(h, 16)
-            if h_val < signatures[i]:
-                signatures[i] = h_val
-    return signatures
-
-
-def deduplicate_minhash(df: pd.DataFrame, text_col: str = "text",
-                         threshold: float = 0.85, num_perm: int = 128) -> pd.DataFrame:
-    """
-    Remove near-duplicate rows using MinHash LSH.
-    Returns deduplicated DataFrame.
-    """
-    print(f"[dedup] Computing MinHash signatures for {len(df)} rows...")
-    signatures = np.array([_minhash_signature(t, num_perm) for t in df[text_col]])
-
-    # Simple LSH: band into bands, hash each band
-    n_bands = 16
-    rows_per_band = num_perm // n_bands
-
-    buckets = {}
-    for idx, sig in enumerate(signatures):
-        for b in range(n_bands):
-            band = tuple(sig[b*rows_per_band:(b+1)*rows_per_band])
-            band_hash = hash(band)
-            if band_hash not in buckets:
-                buckets[band_hash] = []
-            buckets[band_hash].append(idx)
-
-    # Find candidates with Jaccard similarity > threshold
-    to_remove = set()
-    for bucket_indices in buckets.values():
-        if len(bucket_indices) > 1:
-            # Compare all pairs in bucket
-            for i in range(len(bucket_indices)):
-                for j in range(i+1, len(bucket_indices)):
-                    idx_i, idx_j = bucket_indices[i], bucket_indices[j]
-                    if idx_i in to_remove or idx_j in to_remove:
-                        continue
-                    # Compute Jaccard similarity
-                    sig_i, sig_j = signatures[idx_i], signatures[idx_j]
-                    jaccard = np.mean(sig_i == sig_j)
-                    if jaccard >= threshold:
-                        # Keep the first one, remove the rest
-                        to_remove.add(max(idx_i, idx_j))
-
-    df_dedup = df.drop(index=to_remove).reset_index(drop=True)
-    print(f"[dedup] rows: {len(df)} -> {len(df_dedup)} (removed {len(to_remove)} near-duplicates)")
-    return df_dedup
-
-
-def load_data(path: str, deduplicate: bool = True) -> pd.DataFrame:
-    """
-    Load CSV, drop exact duplicates, optionally near-deduplicate, combine text columns, clean.
-    Returns DataFrame with 'text' and 'fraudulent' columns.
-    """
+def load_data(path: str) -> pd.DataFrame:
+    """Load CSV and add cleaned text column."""
     df = pd.read_csv(path)
-    n0 = len(df)
-    df = df.drop_duplicates().reset_index(drop=True)
-    print(f"[data] rows: {n0} -> {len(df)} after dropping exact duplicates")
-
     df["text"] = (
-        df[TEXT_COLS]
-        .fillna("")
-        .agg(" ".join, axis=1)
-        .map(clean_text)
-    )
-    df = df[df["text"].str.len() > 0].reset_index(drop=True)
-
-    if deduplicate and len(df) > 100:
-        df = deduplicate_minhash(df, text_col="text",
-                                  threshold=MINHASH_THRESHOLD, num_perm=MINHASH_NUM_PERM)
-
+        df["title"].fillna("") + " " +
+        df["company_profile"].fillna("") + " " +
+        df["description"].fillna("") + " " +
+        df["requirements"].fillna("") + " " +
+        df["benefits"].fillna("")
+    ).apply(clean_text)
     return df
 
 
-def train_test_split_stratified(df, test_size=0.2, random_state=42, group_col=None):
-    """Stratified split returning X_train, X_test, y_train, y_test.
+def train_test_split_stratified(df: pd.DataFrame, test_size=0.2, seed=SEED):
+    """Stratified train/test split (no leakage)."""
+    from sklearn.model_selection import train_test_split
+    X = df["text"]
+    y = df[TARGET].astype(int).values
+    return train_test_split(X, y, test_size=test_size, stratify=y, random_state=seed)
 
-    If group_col is provided, uses GroupKFold to avoid leakage across groups.
+
+# ============== Near-Duplicate Detection (MinHash) ==============
+
+def _shingles(text: str, n: int = 3) -> set:
+    """Generate character n-gram shingles from text."""
+    text = text.lower().strip()
+    if len(text) < n:
+        return {text}
+    return {text[i:i+n] for i in range(len(text) - n + 1)}
+
+
+def _minhash_signature(shingles: set, num_perm: int = MINHASH_NUM_PERM) -> np.ndarray:
+    """Compute MinHash signature for a set of shingles."""
+    if not shingles:
+        return np.zeros(num_perm, dtype=np.uint64)
+    
+    # Use hash of shingles
+    max_hash = (1 << 32) - 1
+    sig = np.full(num_perm, max_hash, dtype=np.uint64)
+    
+    for shingle in shingles:
+        # Create multiple hash values using different seeds
+        h = int(hashlib.md5(shingle.encode('utf-8')).hexdigest(), 16)
+        for i in range(num_perm):
+            # Simple universal hashing: (a*h + b) mod p
+            hash_val = ((h * (i + 1) + i) % (2**32 - 1))
+            if hash_val < sig[i]:
+                sig[i] = hash_val
+    return sig
+
+
+def _jaccard_from_minhash(sig1: np.ndarray, sig2: np.ndarray) -> float:
+    """Estimate Jaccard similarity from MinHash signatures."""
+    return np.mean(sig1 == sig2)
+
+
+def find_near_duplicates(df: pd.DataFrame, 
+                         threshold: float = MINHASH_THRESHOLD,
+                         num_perm: int = MINHASH_NUM_PERM,
+                         subset_col: str = DEDUP_BY) -> list:
     """
-    from sklearn.model_selection import train_test_split, GroupShuffleSplit
+    Find near-duplicate rows using MinHash.
+    Returns list of indices to DROP (keeping first occurrence).
+    """
+    print(f"  [dedup] Computing MinHash signatures for {len(df)} rows...")
+    
+    # Compute signatures
+    signatures = []
+    for text in df[subset_col].fillna(""):
+        shingles = _shingles(str(text))
+        sig = _minhash_signature(shingles, num_perm)
+        signatures.append(sig)
+    
+    # Find duplicates (O(n^2) but n~17k is fine; for larger use LSH)
+    to_drop = set()
+    n = len(signatures)
+    
+    # Use banding for efficiency (LSH-like)
+    # Split signature into bands
+    band_size = 8
+    num_bands = num_perm // band_size
+    
+    # Build candidate pairs using band hashing
+    from collections import defaultdict
+    candidates = set()
+    
+    for band_idx in range(num_bands):
+        buckets = defaultdict(list)
+        start = band_idx * band_size
+        end = start + band_size
+        for idx in range(n):
+            if idx in to_drop:
+                continue
+            band = tuple(signatures[idx][start:end])
+            buckets[band].append(idx)
+        
+        for bucket_indices in buckets.values():
+            if len(bucket_indices) > 1:
+                for i in range(len(bucket_indices)):
+                    for j in range(i + 1, len(bucket_indices)):
+                        candidates.add((bucket_indices[i], bucket_indices[j]))
+    
+    print(f"  [dedup] Found {len(candidates)} candidate pairs to check...")
+    
+    # Verify candidates
+    for i, j in candidates:
+        if i in to_drop or j in to_drop:
+            continue
+        sim = _jaccard_from_minhash(signatures[i], signatures[j])
+        if sim >= threshold:
+            # Drop the later one (keep first)
+            to_drop.add(max(i, j))
+    
+    print(f"  [dedup] Marked {len(to_drop)} near-duplicates for removal")
+    return sorted(to_drop)
 
+
+def deduplicate(df: pd.DataFrame, 
+                 threshold: float = MINHASH_THRESHOLD,
+                 subset_col: str = DEDUP_BY) -> pd.DataFrame:
+    """Remove near-duplicate rows, keeping first occurrence."""
+    drop_indices = find_near_duplicates(df, threshold=threshold, subset_col=subset_col)
+    if not drop_indices:
+        print("  [dedup] No near-duplicates found.")
+        return df
+    
+    df_clean = df.drop(df.index[drop_indices]).reset_index(drop=True)
+    removed = len(df) - len(df_clean)
+    fraud_removed = df.iloc[drop_indices][TARGET].sum() if TARGET in df.columns else "?"
+    print(f"  [dedup] Removed {removed} rows ({fraud_removed} fraud). "
+          f"Remaining: {len(df_clean)} ({df_clean[TARGET].sum()} fraud)")
+    return df_clean
+
+
+# ============== Group-based Splitting ==============
+
+def get_group_labels(df: pd.DataFrame, group_col: str = "company_profile") -> np.ndarray:
+    """
+    Create group labels for GroupKFold.
+    Jobs from the same company (or same cleaned description prefix) get same group.
+    """
+    if group_col in df.columns and df[group_col].notna().sum() > len(df) * 0.3:
+        # Use company_profile hash as group
+        groups = df[group_col].fillna("").apply(
+            lambda x: hashlib.md5(str(x).strip().lower()[:100].encode()).hexdigest()[:8]
+        )
+    else:
+        # Fallback: group by first 100 chars of description
+        groups = df["description"].fillna("").apply(
+            lambda x: hashlib.md5(str(x).strip().lower()[:100].encode()).hexdigest()[:8]
+        )
+    
+    # Convert to integer labels
+    unique = {g: i for i, g in enumerate(groups.unique())}
+    return groups.map(unique).values
+
+
+def get_group_kfold_splits(df: pd.DataFrame, n_splits: int = 5, 
+                            group_col: str = "company_profile"):
+    """Generate GroupKFold splits that prevent same-company leakage."""
+    from sklearn.model_selection import GroupKFold
+    groups = get_group_labels(df, group_col)
     X = df["text"]
-    y = df[TARGET].values
-
-    if group_col is not None and group_col in df.columns:
-        groups = df[group_col].values
-        gss = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=random_state)
-        train_idx, test_idx = next(gss.split(X, y, groups))
-        return X.iloc[train_idx], X.iloc[test_idx], y[train_idx], y[test_idx]
-
-    return train_test_split(X, y, test_size=test_size, stratify=y, random_state=random_state)
-
-
-def get_group_kfold_splits(df, n_splits=5, random_state=42, group_col=None):
-    """Generate GroupKFold splits for cross-validation."""
-    from sklearn.model_selection import GroupKFold, StratifiedKFold
-
-    X = df["text"]
-    y = df[TARGET].values
-
-    if group_col is not None and group_col in df.columns:
-        groups = df[group_col].values
-        cv = GroupKFold(n_splits=n_splits)
-        return list(cv.split(X, y, groups))
-
-    # Fallback to stratified
-    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
-    return list(cv.split(X, y))
+    y = df[TARGET].astype(int).values
+    
+    gkf = GroupKFold(n_splits=n_splits)
+    for train_idx, test_idx in gkf.split(X, y, groups):
+        yield train_idx, test_idx

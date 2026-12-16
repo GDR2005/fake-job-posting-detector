@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-CLI entry point: python -m fake_job_detector train|predict ...
+CLI entry point: python __main__.py train|predict ...
+Also supports: python -m fake_job_detector train|predict ... (when installed as package)
 """
 import sys
+from pathlib import Path
+
+# Allow running as a script from inside the project directory
+_THIS_DIR = Path(__file__).resolve().parent
+if str(_THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(_THIS_DIR))
 
 
 def main():
@@ -18,12 +25,17 @@ def main():
     args = sys.argv[2:]
 
     if command == "train":
-        from train import main as train_main
-        # Replace sys.argv for train.py's argparse
+        try:
+            from .train import main as train_main
+        except ImportError:
+            from train import main as train_main
         sys.argv = ["train.py"] + args
         train_main()
     elif command == "predict":
-        from predict import main as predict_main
+        try:
+            from .predict import main as predict_main
+        except ImportError:
+            from predict import main as predict_main
         sys.argv = ["predict.py"] + args
         predict_main()
     else:

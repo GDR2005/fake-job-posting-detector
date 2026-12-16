@@ -7,19 +7,34 @@ import argparse
 import joblib
 from pathlib import Path
 
-from .config import (
-    DEFAULT_MODEL, DEFAULT_NGRAM_MAX, DEFAULT_SELECT_K,
-    DEFAULT_N_JOBS, SEED, TEST_SIZE, OUTPUT_DIR,
-    DEDUP_BY,
-)
-from .data import load_data, train_test_split_stratified, get_group_kfold_splits
-from .model import make_model_pipeline
-from .evaluate import (
-    cross_validate_model, find_best_threshold, evaluate_on_test,
-    get_top_terms, plot_top_terms, plot_confusion,
-    plot_pr_curves, plot_cv_performance, save_metrics,
-    bootstrap_confidence_intervals, compare_models, find_threshold_by_precision,
-)
+try:
+    from .config import (
+        DEFAULT_MODEL, DEFAULT_NGRAM_MAX, DEFAULT_SELECT_K,
+        DEFAULT_N_JOBS, SEED, TEST_SIZE, OUTPUT_DIR,
+        DEDUP_BY,
+    )
+    from .data import load_data, train_test_split_stratified, get_group_kfold_splits
+    from .model import make_model_pipeline
+    from .evaluate import (
+        cross_validate_model, find_best_threshold, evaluate_on_test,
+        get_top_terms, plot_top_terms, plot_confusion,
+        plot_pr_curves, plot_cv_performance, save_metrics,
+        bootstrap_confidence_intervals, compare_models, find_threshold_by_precision,
+    )
+except ImportError:
+    from config import (
+        DEFAULT_MODEL, DEFAULT_NGRAM_MAX, DEFAULT_SELECT_K,
+        DEFAULT_N_JOBS, SEED, TEST_SIZE, OUTPUT_DIR,
+        DEDUP_BY,
+    )
+    from data import load_data, train_test_split_stratified, get_group_kfold_splits
+    from model import make_model_pipeline
+    from evaluate import (
+        cross_validate_model, find_best_threshold, evaluate_on_test,
+        get_top_terms, plot_top_terms, plot_confusion,
+        plot_pr_curves, plot_cv_performance, save_metrics,
+        bootstrap_confidence_intervals, compare_models, find_threshold_by_precision,
+    )
 from sklearn.metrics import classification_report
 
 

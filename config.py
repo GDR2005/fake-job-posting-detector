@@ -4,6 +4,7 @@
 Configuration & constants for Fake Job Posting Detector
 """
 from pathlib import Path
+import re
 
 # Project paths
 ROOT = Path(__file__).parent
@@ -15,21 +16,21 @@ MODELS_DIR = ROOT / "models"
 TEXT_COLS = ["title", "company_profile", "description", "requirements", "benefits"]
 TARGET = "fraudulent"
 
-# Text cleaning
-URL_RE = r"(https?://\S+|www\.\S+)"
-EMAIL_RE = r"\S+@\S+"
-HTML_RE = r"<[^>]+>"
+# Text cleaning (compiled regexes)
+URL_RE = re.compile(r"(https?://\S+|www\.\S+)")
+EMAIL_RE = re.compile(r"\S+@\S+")
+HTML_RE = re.compile(r"<[^>]+>")
 # Keep Unicode letters (for non-English content), replace only control chars
-NON_ASCII_RE = r"[\x00-\x1F\x7F-\x9F]+"
+NON_ASCII_RE = re.compile(r"[\x00-\x1F\x7F-\x9F]+")
 # Keep digits but normalize long sequences (salary amounts) - replace 4+ digits
-DIGITS_RE = r"\d{4,}"
+DIGITS_RE = re.compile(r"\d{4,}")
 # Keep underscores, currency symbols ($ £ €), exclamation, but remove other punctuation
-NON_ALPHA_RE = r"[^a-z_\s$£€!]"
-SPACES_RE = r"\s+"
+NON_ALPHA_RE = re.compile(r"[^a-z_\s$£€!]")
+SPACES_RE = re.compile(r"\s+")
 
 # Obfuscation artifact patterns (from raw data preprocessing)
-URL_TOKEN_RE = r"#URL_\w+#"
-EMAIL_TOKEN_RE = r"#EMAIL_\w+#"
+URL_TOKEN_RE = re.compile(r"#URL_\w+#")
+EMAIL_TOKEN_RE = re.compile(r"#EMAIL_\w+#")
 
 # TF-IDF
 TFIDF_PARAMS = {
