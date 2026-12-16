@@ -6,16 +6,20 @@ Quick interactive prediction - paste job details, get fraud decision score
 import sys
 from pathlib import Path
 
-try:
-    from .config import TEXT_COLS
-    from .data import clean_text
-    from .model import get_decision_scores
-    from .predict import get_saved_threshold, load_pipeline
-except ImportError:
+# Support both `python quick_predict.py` and `python -m fake_job_posting_detector.quick_predict`
+if __package__ in (None, ""):
+    _PKG_DIR = Path(__file__).resolve().parent
+    if str(_PKG_DIR) not in sys.path:
+        sys.path.insert(0, str(_PKG_DIR))
     from config import TEXT_COLS
     from data import clean_text
     from model import get_decision_scores
     from predict import get_saved_threshold, load_pipeline
+else:
+    from .config import TEXT_COLS
+    from .data import clean_text
+    from .model import get_decision_scores
+    from .predict import get_saved_threshold, load_pipeline
 
 
 def read_multiline(prompt: str) -> str:
