@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 CLI entry point: python __main__.py train|predict ...
-Also supports: python -m fake_job_detector train|predict ... (when installed as package)
+Also supports: python -m fake_job_posting_detector train|predict ... (when installed as package)
 """
 import sys
 from pathlib import Path
@@ -15,7 +15,7 @@ if str(_THIS_DIR) not in sys.path:
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python -m fake_job_detector <command> [args...]")
+        print("Usage: python -m fake_job_posting_detector <command> [args...]")
         print("Commands:")
         print("  train    - Train a new model")
         print("  predict  - Predict on new data")

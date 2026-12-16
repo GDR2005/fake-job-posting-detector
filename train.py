@@ -11,7 +11,7 @@ try:
     from .config import (
         DEFAULT_MODEL, DEFAULT_NGRAM_MAX, DEFAULT_SELECT_K,
         DEFAULT_N_JOBS, SEED, TEST_SIZE, OUTPUT_DIR,
-        DEDUP_BY,
+        GROUP_BY,
     )
     from .data import load_data, train_test_split_stratified, get_group_kfold_splits
     from .model import make_model_pipeline
@@ -20,12 +20,13 @@ try:
         get_top_terms, plot_top_terms, plot_confusion,
         plot_pr_curves, plot_cv_performance, save_metrics,
         bootstrap_confidence_intervals, compare_models, find_threshold_by_precision,
+        get_oof_scores,
     )
 except ImportError:
     from config import (
         DEFAULT_MODEL, DEFAULT_NGRAM_MAX, DEFAULT_SELECT_K,
         DEFAULT_N_JOBS, SEED, TEST_SIZE, OUTPUT_DIR,
-        DEDUP_BY,
+        GROUP_BY,
     )
     from data import load_data, train_test_split_stratified, get_group_kfold_splits
     from model import make_model_pipeline
@@ -34,6 +35,7 @@ except ImportError:
         get_top_terms, plot_top_terms, plot_confusion,
         plot_pr_curves, plot_cv_performance, save_metrics,
         bootstrap_confidence_intervals, compare_models, find_threshold_by_precision,
+        get_oof_scores,
     )
 from sklearn.metrics import classification_report
 
@@ -55,7 +57,7 @@ def main():
                     help="Class weight for LinearSVC/LogisticRegression")
     ap.add_argument("--no-dedup", action="store_true",
                     help="Disable near-duplicate removal")
-    ap.add_argument("--group-col", default=DEDUP_BY,
+    ap.add_argument("--group-col", default=GROUP_BY,
                     help="Column to use for group-based splitting (e.g., company_profile)")
     ap.add_argument("--min-precision", type=float, default=None,
                     help="Set threshold to achieve minimum precision (e.g., 0.9)")
@@ -75,7 +77,7 @@ def main():
         print(f"[split] Using GroupKFold by '{group_col}' to prevent leakage")
 
     X_tr, X_te, y_tr, y_te = train_test_split_stratified(
-        df, test_size=TEST_SIZE, random_state=SEED, group_col=group_col
+        df, test_size=TEST_SIZE, seed=SEED, group_col=group_col
     )
     print(f"[split] train={len(X_tr)} (fraud={y_tr.sum()}) | "
           f"test={len(X_te)} (fraud={y_te.sum()})")
@@ -93,17 +95,11 @@ def main():
         pipe = make_model_pipeline(model_name, args.ngram_max, args.select_k,
                                    class_weight=args.class_weight)
 
-        # 3) Cross-validation on training set with GroupKFold
-        cv_splits = get_group_kfold_splits(df.loc[y_tr.index] if group_col else None,
-                                            n_splits=5, group_col=group_col)
-        # For cross_validate_model, we need to adapt - use the new function
+        # 3) Cross-validation on the training rows (GroupKFold when possible)
+        cv = get_group_kfold_splits(df.loc[y_tr.index], n_splits=5, group_col=group_col)
         from sklearn.model_selection import cross_validate
-        cv = cv_splits if cv_splits else None
         scoring = {m: m for m in ["accuracy", "precision", "recall", "f1", "average_precision"]}
-        if cv:
-            cvres = cross_validate(pipe, X_tr, y_tr, cv=cv, scoring=scoring, n_jobs=args.n_jobs)
-        else:
-            cvres = cross_validate(pipe, X_tr, y_tr, cv=5, scoring=scoring, n_jobs=args.n_jobs)
+        cvres = cross_validate(pipe, X_tr, y_tr, cv=cv, scoring=scoring, n_jobs=args.n_jobs)
 
         cv_summary = {
             m: (cvres[f"test_{m}"].mean().round(4), cvres[f"test_{m}"].std().round(4))
@@ -111,19 +107,12 @@ def main():
         }
         print("[CV 5-fold]", {k: f"{m:.3f}±{s:.3f}" for k, (m, s) in cv_summary.items()})
 
-        # 4) Find best threshold from CV scores
-        best_th, _ = find_best_threshold(pipe, X_tr, y_tr, n_jobs=args.n_jobs)
+        # 4) Find best threshold from out-of-fold scores on the same CV folds
+        best_th, _ = find_best_threshold(pipe, X_tr, y_tr, cv=cv, n_jobs=args.n_jobs)
 
         # Override threshold to meet minimum precision if requested
         if args.min_precision is not None:
-            # Need OOF scores for precision threshold
-            from sklearn.model_selection import cross_val_predict
-            if cv:
-                oof_scores = cross_val_predict(pipe, X_tr, y_tr, cv=cv,
-                                                method="decision_function", n_jobs=args.n_jobs)
-            else:
-                oof_scores = cross_val_predict(pipe, X_tr, y_tr, cv=5,
-                                                method="decision_function", n_jobs=args.n_jobs)
+            oof_scores = get_oof_scores(pipe, X_tr, y_tr, cv=cv, n_jobs=args.n_jobs)
             best_th = find_threshold_by_precision(y_tr, oof_scores, args.min_precision)
             print(f"[threshold] Adjusted for min_precision={args.min_precision}: {best_th:.4f}")
 

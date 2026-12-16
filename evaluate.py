@@ -5,6 +5,7 @@ Evaluation: cross-validation, threshold tuning, metrics, plotting
 """
 import json
 import numpy as np
+import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -44,15 +45,29 @@ def cross_validate_model(pipe, X, y, n_jobs=1):
     }
 
 
-def find_best_threshold(pipe, X, y, n_jobs=1):
+def get_oof_scores(pipe, X, y, cv=None, n_jobs=1):
+    """Out-of-fold fraud scores for any classifier in the pipeline.
+
+    Uses ``decision_function`` when available (LinearSVC, LogisticRegression)
+    and falls back to ``predict_proba[:, 1]`` (NaiveBayes).
     """
-    Use CV decision_function scores to find threshold maximizing F1 on fraud class.
-    Returns (best_threshold, oof_scores).
+    if cv is None:
+        cv = StratifiedKFold(n_splits=CV_SPLITS, shuffle=True, random_state=SEED)
+    clf = pipe.named_steps["clf"] if hasattr(pipe, "named_steps") else pipe
+    if hasattr(clf, "decision_function"):
+        return cross_val_predict(pipe, X, y, cv=cv, method="decision_function", n_jobs=n_jobs)
+    if hasattr(clf, "predict_proba"):
+        return cross_val_predict(pipe, X, y, cv=cv, method="predict_proba", n_jobs=n_jobs)[:, 1]
+    raise TypeError(f"Cannot score model {type(clf).__name__}: no decision_function/predict_proba")
+
+
+def find_best_threshold(pipe, X, y, cv=None, n_jobs=1):
+    """Find the threshold maximizing F1 on the fraud class from OOF scores.
+
+    Returns (best_threshold, oof_scores). Pass ``cv`` to reuse the same folds
+    used for cross-validation (e.g. GroupKFold splits from train.py).
     """
-    cv = StratifiedKFold(n_splits=CV_SPLITS, shuffle=True, random_state=SEED)
-    oof_scores = cross_val_predict(
-        pipe, X, y, cv=cv, method="decision_function", n_jobs=n_jobs
-    )
+    oof_scores = get_oof_scores(pipe, X, y, cv=cv, n_jobs=n_jobs)
     p, r, th = precision_recall_curve(y, oof_scores)
     f1s = 2 * p[:-1] * r[:-1] / np.clip(p[:-1] + r[:-1], 1e-12, None)
     best_th = float(th[np.argmax(f1s)])
@@ -92,7 +107,10 @@ def get_top_terms(pipe, k=20):
     For legit (class 0): most negative coefficients first (strongest legit indicators)
     For fraud (class 1): most positive coefficients first (strongest fraud indicators)
     """
-    from features import get_feature_names
+    try:
+        from .features import get_feature_names
+    except ImportError:
+        from features import get_feature_names
     vec = pipe.named_steps["tfidf"]
     clf = pipe.named_steps["clf"]
     names = np.array(get_feature_names(pipe))
@@ -240,18 +258,27 @@ def find_threshold_by_precision(y_true, y_scores, min_precision=0.9):
 
 
 def compare_models(X, y, models=None, cv_splits=5, n_jobs=1, group_col=None):
+    """Compare models with hyperparameter tuning over shared CV folds.
+
+    Returns a dict of fitted pipelines, best params, CV F1 and thresholds.
+    ``group_col`` is only used when the column is present in the inputs.
     """
-    Compare multiple models with hyperparameter tuning.
-    Returns dict with best params, CV scores, and test predictions for each model.
-    """
-    from .model import make_model_pipeline
-    from .data import get_group_kfold_splits
+    try:
+        from .model import make_model_pipeline
+        from .data import get_group_kfold_splits
+        from .features import make_tfidf as build_tfidf
+    except ImportError:
+        from model import make_model_pipeline
+        from data import get_group_kfold_splits
+        from features import make_tfidf as build_tfidf
 
     if models is None:
         models = ["LinearSVC", "LogisticRegression", "NaiveBayes"]
 
-    cv = get_group_kfold_splits(pd.DataFrame({"text": X, "target": y}),
-                                 n_splits=cv_splits, group_col=group_col)
+    frame = pd.DataFrame({"text": list(X), TARGET: list(y)})
+    if group_col is not None and group_col not in frame.columns:
+        group_col = None
+    cv = list(get_group_kfold_splits(frame, n_splits=cv_splits, group_col=group_col))
 
     results = {}
 
@@ -260,9 +287,8 @@ def compare_models(X, y, models=None, cv_splits=5, n_jobs=1, group_col=None):
 
         if model_name == "NaiveBayes":
             # Naive Bayes needs different pipeline (no feature selection for MultinomialNB)
-            from .features import make_feature_pipeline
             base_pipe = Pipeline([
-                ("tfidf", make_tfidf(2)),
+                ("tfidf", build_tfidf(2)),
                 ("clf", MultinomialNB())
             ])
             param_grid = {
@@ -299,9 +325,8 @@ def compare_models(X, y, models=None, cv_splits=5, n_jobs=1, group_col=None):
         # Final fit
         best_pipe.fit(X, y)
 
-        # Find best threshold
-        from .evaluate import find_best_threshold
-        best_th, _ = find_best_threshold(best_pipe, X, y, n_jobs=n_jobs)
+        # Find best threshold on the same folds (handles NB without decision_function)
+        best_th, _ = find_best_threshold(best_pipe, X, y, cv=cv, n_jobs=n_jobs)
         best_pipe.threshold_ = best_th
 
         results[model_name] = {

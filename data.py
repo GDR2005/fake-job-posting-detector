@@ -13,14 +13,14 @@ try:
         TEXT_COLS, TARGET, SEED,
         URL_RE, EMAIL_RE, HTML_RE, NON_ASCII_RE, DIGITS_RE, NON_ALPHA_RE, SPACES_RE,
         URL_TOKEN_RE, EMAIL_TOKEN_RE,
-        MINHASH_NUM_PERM, MINHASH_THRESHOLD, DEDUP_BY,
+        MINHASH_NUM_PERM, MINHASH_THRESHOLD, DEDUP_BY, GROUP_BY,
     )
 except ImportError:
     from config import (
         TEXT_COLS, TARGET, SEED,
         URL_RE, EMAIL_RE, HTML_RE, NON_ASCII_RE, DIGITS_RE, NON_ALPHA_RE, SPACES_RE,
         URL_TOKEN_RE, EMAIL_TOKEN_RE,
-        MINHASH_NUM_PERM, MINHASH_THRESHOLD, DEDUP_BY,
+        MINHASH_NUM_PERM, MINHASH_THRESHOLD, DEDUP_BY, GROUP_BY,
     )
 
 
@@ -44,61 +44,101 @@ def clean_text(s: str) -> str:
     s = re.sub(r"[$!%]", lambda m: f" {m.group()} ", s)
     # Replace long digit sequences but keep short ones (e.g. "5000", "5k" context)
     s = DIGITS_RE.sub(" numtoken ", s)
-    # Remove remaining non-alpha except our preserved tokens
-    s = re.sub(r"[^a-z\s$!%]", " ", s)
+    # Remove remaining punctuation but keep Unicode letters, digits and preserved tokens
+    s = NON_ALPHA_RE.sub(" ", s)
     s = SPACES_RE.sub(" ", s).strip()
     return s
 
 
-def load_data(path: str) -> pd.DataFrame:
-    """Load CSV and add cleaned text column."""
+def load_data(path: str, deduplicate: bool = True, dedup_col: str = DEDUP_BY) -> pd.DataFrame:
+    """Load CSV, drop exact duplicates, add cleaned text, and optionally deduplicate.
+
+    Parameters
+    ----------
+    path : str
+        CSV file to load.
+    deduplicate : bool
+        Remove near-duplicate postings with MinHash (default: True).
+    dedup_col : str
+        Column compared for near-duplicates (default: combined cleaned ``text``).
+    """
     df = pd.read_csv(path)
+    n0 = len(df)
+    df = df.drop_duplicates().reset_index(drop=True)
+    if len(df) != n0:
+        print(f"[data] rows: {n0} -> {len(df)} after dropping {n0 - len(df)} exact duplicates")
+
     df["text"] = (
-        df["title"].fillna("") + " " +
-        df["company_profile"].fillna("") + " " +
-        df["description"].fillna("") + " " +
-        df["requirements"].fillna("") + " " +
-        df["benefits"].fillna("")
-    ).apply(clean_text)
+        df[TEXT_COLS]
+        .fillna("")
+        .astype(str)
+        .agg(" ".join, axis=1)
+        .map(clean_text)
+    )
+    df = df[df["text"].str.len() > 0].reset_index(drop=True)
+
+    if deduplicate and len(df) > 100:
+        df = _deduplicate_df(df, subset_col=dedup_col)
     return df
 
 
-def train_test_split_stratified(df: pd.DataFrame, test_size=0.2, seed=SEED):
-    """Stratified train/test split (no leakage)."""
-    from sklearn.model_selection import train_test_split
+def train_test_split_stratified(df: pd.DataFrame, test_size=0.2, seed=SEED,
+                                random_state=None, group_col=None):
+    """Train/test split with optional group-aware splitting.
+
+    ``random_state`` is accepted as an alias for ``seed`` for compatibility with
+    older callers. Returns pandas Series so the original row indices remain
+    available to callers (used to build CV splits from the training rows).
+    """
+    from sklearn.model_selection import GroupShuffleSplit, train_test_split
+
+    rs = seed if random_state is None else random_state
     X = df["text"]
-    y = df[TARGET].astype(int).values
-    return train_test_split(X, y, test_size=test_size, stratify=y, random_state=seed)
+    y = df[TARGET].astype(int)
+
+    if group_col is not None and group_col in df.columns:
+        groups = df[group_col].fillna("").astype(str).str.strip()
+        empty = groups == ""
+        if empty.any():
+            # Missing groups must not become one giant group: give each its own ID
+            groups = groups.astype(object)
+            groups[empty] = [f"__singleton_{i}" for i in np.flatnonzero(empty.to_numpy())]
+        gss = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=rs)
+        train_idx, test_idx = next(gss.split(X, y, groups))
+        return X.iloc[train_idx], X.iloc[test_idx], y.iloc[train_idx], y.iloc[test_idx]
+
+    return train_test_split(X, y, test_size=test_size, stratify=y, random_state=rs)
 
 
 # ============== Near-Duplicate Detection (MinHash) ==============
 
 def _shingles(text: str, n: int = 3) -> set:
-    """Generate character n-gram shingles from text."""
-    text = text.lower().strip()
-    if len(text) < n:
-        return {text}
-    return {text[i:i+n] for i in range(len(text) - n + 1)}
+    """Generate word n-gram shingles from text (word order preserved)."""
+    words = str(text).lower().split()
+    if len(words) < n:
+        return {" ".join(words)} if words else {""}
+    return {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
 
 
 def _minhash_signature(shingles: set, num_perm: int = MINHASH_NUM_PERM) -> np.ndarray:
-    """Compute MinHash signature for a set of shingles."""
+    """Compute a MinHash signature for a set of shingles (vectorized).
+
+    Uses the same universal hash ``(h * (i + 1) + i) mod (2**32 - 1)`` as before,
+    but evaluates all permutations at once so deduplicating ~18k rows is fast.
+    """
     if not shingles:
-        return np.zeros(num_perm, dtype=np.uint64)
-    
-    # Use hash of shingles
-    max_hash = (1 << 32) - 1
-    sig = np.full(num_perm, max_hash, dtype=np.uint64)
-    
-    for shingle in shingles:
-        # Create multiple hash values using different seeds
-        h = int(hashlib.md5(shingle.encode('utf-8')).hexdigest(), 16)
-        for i in range(num_perm):
-            # Simple universal hashing: (a*h + b) mod p
-            hash_val = ((h * (i + 1) + i) % (2**32 - 1))
-            if hash_val < sig[i]:
-                sig[i] = hash_val
-    return sig
+        return np.full(num_perm, (1 << 32) - 1, dtype=np.uint64)
+
+    modulus = np.uint64((1 << 32) - 1)
+    base = np.fromiter(
+        (int(hashlib.blake2b(s.encode("utf-8"), digest_size=8).hexdigest(), 16) % (1 << 32)
+         for s in shingles),
+        dtype=np.uint64,
+        count=len(shingles),
+    )
+    perm = np.arange(num_perm, dtype=np.uint64)
+    hashes = (base[:, None] * (perm[None, :] + 1) + perm[None, :]) % modulus
+    return hashes.min(axis=0)
 
 
 def _jaccard_from_minhash(sig1: np.ndarray, sig2: np.ndarray) -> float:
@@ -184,23 +224,30 @@ def deduplicate(df: pd.DataFrame,
     return df_clean
 
 
+# Alias used by load_data (its boolean ``deduplicate`` argument shadows the function)
+_deduplicate_df = deduplicate
+
+
 # ============== Group-based Splitting ==============
 
-def get_group_labels(df: pd.DataFrame, group_col: str = "company_profile") -> np.ndarray:
+def get_group_labels(df: pd.DataFrame, group_col: str = GROUP_BY) -> np.ndarray:
     """
     Create group labels for GroupKFold.
     Jobs from the same company (or same cleaned description prefix) get same group.
     """
     if group_col in df.columns and df[group_col].notna().sum() > len(df) * 0.3:
-        # Use company_profile hash as group
-        groups = df[group_col].fillna("").apply(
-            lambda x: hashlib.md5(str(x).strip().lower()[:100].encode()).hexdigest()[:8]
-        )
-    else:
+        source = df[group_col].fillna("").astype(str).str.strip().str.lower()
+    elif "description" in df.columns:
         # Fallback: group by first 100 chars of description
-        groups = df["description"].fillna("").apply(
-            lambda x: hashlib.md5(str(x).strip().lower()[:100].encode()).hexdigest()[:8]
-        )
+        source = df["description"].fillna("").astype(str).str.strip().str.lower()
+    else:
+        source = pd.Series([""] * len(df), index=df.index)
+
+    groups = source.apply(lambda x: hashlib.md5(x[:100].encode()).hexdigest()[:8])
+    empty = source == ""
+    if empty.any():
+        # Missing group values become unique singletons instead of one large group
+        groups[empty] = [f"__singleton_{i}" for i in np.flatnonzero(empty.to_numpy())]
     
     # Convert to integer labels
     unique = {g: i for i, g in enumerate(groups.unique())}
@@ -208,13 +255,15 @@ def get_group_labels(df: pd.DataFrame, group_col: str = "company_profile") -> np
 
 
 def get_group_kfold_splits(df: pd.DataFrame, n_splits: int = 5, 
-                            group_col: str = "company_profile"):
-    """Generate GroupKFold splits that prevent same-company leakage."""
-    from sklearn.model_selection import GroupKFold
-    groups = get_group_labels(df, group_col)
+                           group_col: str = GROUP_BY, seed: int = SEED):
+    """Return CV splits as a list, using GroupKFold when a group column exists."""
+    from sklearn.model_selection import GroupKFold, StratifiedKFold
+
     X = df["text"]
     y = df[TARGET].astype(int).values
-    
-    gkf = GroupKFold(n_splits=n_splits)
-    for train_idx, test_idx in gkf.split(X, y, groups):
-        yield train_idx, test_idx
+    if group_col is not None and group_col in df.columns:
+        groups = get_group_labels(df, group_col)
+        gkf = GroupKFold(n_splits=n_splits)
+        return list(gkf.split(X, y, groups))
+    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    return list(skf.split(X, y))

@@ -99,11 +99,14 @@ def test_get_feature_names():
     """Test feature name extraction."""
     pipe = make_feature_pipeline(ngram_max=1, select_k=10)
     # Fit on dummy data
-    X = ["hello world", "foo bar", "hello foo"]
-    y = [0, 1, 0]
+    # Enough documents for min_df=3 / max_df=0.9 to be compatible
+    X = ["hello world", "foo bar", "hello foo"] * 4
+    y = [0, 1, 0] * 4
     pipe.fit(X, y)
     names = get_feature_names(pipe)
-    assert len(names) == 10
+    # k=10 is capped at the vocabulary size of this tiny fixture
+    assert 0 < len(names) <= 10
+    assert set(names) <= {"hello", "world", "foo", "bar"}
 
 
 def test_load_data_structure():

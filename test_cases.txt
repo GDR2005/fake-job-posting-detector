@@ -1,0 +1,86 @@
+Fake Job Posting Detector - Manual Test Cases
+=============================================
+
+1) QUICK PREDICT (interactive / piped)
+--------------------------------------
+Run:
+  python quick_predict.py
+
+Then paste one of the cases below and press Enter on an empty line to finish.
+
+
+2) LEGITIMATE CASE (expected: LEGITIMATE)
+-----------------------------------------
+Title: Junior Python Developer
+Company Profile: Established software company building internal business applications.
+Description:
+We are looking for a motivated Junior Python Developer to join our software development team.
+Responsibilities include developing and maintaining Python applications, writing clean code,
+working with REST APIs, and collaborating with senior developers.
+Requirements:
+Basic knowledge of Python and SQL, familiarity with Git and GitHub, and strong problem-solving skills.
+A bachelor's degree in Computer Science is preferred.
+Benefits:
+Health insurance, paid time off, mentorship, and learning budget.
+Employment Type: Full-time
+Experience: 0-2 years
+
+
+3) LEGITIMATE CASE (expected: LEGITIMATE)
+-----------------------------------------
+Title: Customer Support Specialist
+Company Profile: Retail company with local offices and a support center.
+Description:
+Handle customer inquiries by phone and email, document issues in the CRM, and escalate technical cases.
+Requirements:
+Good communication skills, basic computer skills, previous support experience is a plus.
+Benefits:
+Fixed salary, social insurance, paid training.
+Employment Type: Full-time
+
+
+4) FRAUD-LIKE CASE (expected: FRAUDULENT)
+-----------------------------------------
+Title: Work From Home Data Entry Clerk - Earn $5000 Weekly!!!
+Company Profile: Not provided.
+Description:
+No experience needed. Immediate start. Work from home and earn $5000 per week.
+Just apply using the link and submit your personal details to get started now.
+Requirements:
+Must have a phone or computer. No skills required.
+Benefits:
+Unlimited income, fast payment, instant hiring.
+
+
+5) FRAUD-LIKE CASE (expected: FRAUDULENT)
+-----------------------------------------
+Title: Administrative Assistant (Remote)
+Company Profile: Confidential.
+Description:
+We are urgently hiring. Easy tasks, copy-paste job. Earn daily income.
+Contact us via email and send your bank details for payment setup.
+Requirements:
+No interview. No experience.
+Benefits:
+Weekly wire transfer, sign-up bonus.
+
+
+6) BATCH PREDICTION (CSV) TEST
+------------------------------
+Create a CSV file (e.g., new_jobs.csv) with columns:
+  title,company_profile,description,requirements,benefits
+
+Example row:
+  "Junior Python Developer","Software company","Develop Python apps and APIs","Python, SQL, Git","Health insurance"
+
+Run:
+  python predict.py --model results/LinearSVC_pipeline.joblib --input new_jobs.csv
+
+Output:
+  new_jobs_pred.csv (adds fraud_pred and fraud_score columns)
+
+
+7) QUICK ONE-LINE SMOKE TEST (PowerShell)
+-----------------------------------------
+$desc = "We are looking for a motivated Junior Python Developer to join our software development team. Responsibilities include developing and maintaining Python applications, writing clean code, working with REST APIs, and collaborating with senior developers. Requirements include basic knowledge of Python and SQL, familiarity with Git and GitHub, and strong problem-solving skills. A bachelor's degree in Computer Science is preferred. Full-time position with 0-2 years of experience."
+($desc + "`n`n") | python quick_predict.py
